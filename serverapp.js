@@ -59,6 +59,9 @@ logger.logInfoMessage(
     );
   }
 }
+for (const message of require('./services/serviceConfig.js').ERRORS) {
+  logger.logErrorMessage(`[Serverapp] - ${message}`);
+}
 
 const app = express();
 const server = http.createServer(app);

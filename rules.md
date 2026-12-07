@@ -3,7 +3,7 @@
 ## Стек и окружение
 - Node.js 20+ (глобальный `fetch`; joi 18, @aws-sdk и serialport требуют 20+), системный `ffmpeg` для видео, CommonJS: `require` / `module.exports`, в каждом модуле `'use strict'`.
 - Express используется только как HTTP-сервер (`SERVER_PORT`) с CORS. Весь обмен данными идёт по WebSocket (библиотека `ws`), см. раздел «Обмен данными по WebSocket». HTTP-эндпоинты для обмена данными не добавлять.
-- Настройки только из `conf.env` (dotenv). Переменная, заданная в окружении терминала, перекрывает `conf.env` — при старте сервер пишет в лог их имена (`ENV_OVERRIDES` в `authConfig`). Новый параметр: читать в `services/authConfig.js`, `notifyConfig.js` или `videoConfig.js`, задавать значение по умолчанию, описывать в `conf.env`.
+- Настройки только из `conf.env` (dotenv). Переменная, заданная в окружении терминала, перекрывает `conf.env` — при старте сервер пишет в лог их имена (`ENV_OVERRIDES` в `authConfig`). Новый параметр: читать в `services/authConfig.js`, `notifyConfig.js`, `videoConfig.js` или `serviceConfig.js` (демо-период и ТО), задавать значение по умолчанию, описывать в `conf.env`.
 - Секреты (`JWT_SECRET`, `AUTH_MASTER_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_REGISTRATION_CODE`, пароли, ключи S3, пароль RTSP) хранятся только в окружении. В логи, ответы клиентам и сообщения об ошибках не попадают.
 
 ## Стиль кода
@@ -86,7 +86,8 @@
 
 ### Правила для клиента Vue 3
 - После подключения сервер отправляет `info/serverConnected`.
-- Первое сообщение: `auth/login` (`payload: { username, password }`) или `auth/resume` (`payload: { token }`). Успех приходит как `response/loginSuccess` с `token`, `username`, `userlevel`, `dID`, `mustChangePassword`, `profile`. До этого любой другой запрос получит `accessError/NO_SESSION`.
+- Первое сообщение: `auth/login` (`payload: { username, password }`) или `auth/resume` (`payload: { token }`). Успех приходит как `response/loginSuccess` с `token`, `username`, `userlevel`, `dID`, `mustChangePassword`, `profile`, `service`. До этого любой другой запрос получит `accessError/NO_SESSION`.
+- `service` в `loginSuccess` (`services/serviceConfig.js`): `{ now, demo: { endsAt } | null, maintenance: { dueAt, url } | null }`, время в мс, `now` — часы сервера. Демо (`DEMO_MODE`, `DEMO_END_DATE`): после `endsAt` клиент показывает информационный попап при каждом нажатии, действия и сервер не блокируются. ТО (`MAINTENANCE_ENABLED`, `MAINTENANCE_DATE`, `MAINTENANCE_URL`): после `dueAt` — попап со ссылкой раз в месяц, отметку о показе хранит клиент. Дата наступает в 00:00 МСК; неверная — функция выключена, причина в логе при старте.
 - Во всех сообщениях `name` равен `dID` пользователя.
 - Сессия живёт, пока открыто соединение: по бездействию она не истекает и заканчивается только при `auth/logout`, отзыве (смена пароля, уровня, dID, блокировка, удаление) или закрытии соединения. После переподключения нужен новый `auth/resume` с сохранённым токеном. При `TOKEN_REVOKED`, `BAD_TOKEN` или `TIMEOUT` выполнить повторный вход.
 - Таймаут входа `AUTH_TIMEOUT_MS` (60 с, `0` — выключен): соединение, которое столько времени остаётся без сессии (после подключения, logout или отзыва), получает `error/accessError` с `code: 'TIMEOUT'` и закрывается с кодом `4401` (`auth timeout`). Проверка идёт периодически, поэтому фактическое закрытие наступает с задержкой до четверти таймаута (не меньше 5 с, не больше 60 с).

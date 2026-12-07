@@ -5,6 +5,7 @@ const logger    = require('./logger.js');
 const userStore = require('./userStore.js');
 const auth      = require('./auth');
 const cfg       = require('./authConfig');
+const serviceConfig = require('./serviceConfig.js');
 const wsManager = require('../classes/wsManager');
 const notifyService   = require('./notifyService.js');
 const telegramService = require('./telegramService.js');
@@ -152,6 +153,7 @@ const handleAuth = async (clientId, data) => {
           dID: result.dID,
           mustChangePassword: result.mustChangePassword,
           profile: result.profile,
+          service: serviceConfig.clientInfo(), // демо-период и ТО
         });
         break;
       }
@@ -169,6 +171,7 @@ const handleAuth = async (clientId, data) => {
           dID: result.dID,
           mustChangePassword: result.mustChangePassword,
           profile: result.profile,
+          service: serviceConfig.clientInfo(), // демо-период и ТО
         });
         break;
       }
