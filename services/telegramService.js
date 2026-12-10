@@ -594,9 +594,8 @@ function createTelegramService({
     }
     return sent;
   }
-   // Видеоклип: один чат получает его один раз; со звуком — это тревога
+  // Видеоклип: один чат получает его один раз; со звуком — это тревога
   async function sendVideoToUsers(users, video, { caption = '', filename = 'clip.mp4' } = {}) {
-    console.log('[telegramService] - sendVideoToUsers', users.map(u => u.username), caption, filename);
     let sent = 0;
     for (const user of uniqueChats(users)) {
       if (await deliver(user, (chatId) => bot.sendVideo(chatId, video, { caption, filename }))) sent++;
@@ -604,9 +603,6 @@ function createTelegramService({
     }
     return sent;
   }
-  // ...
-  return { start, stop, handleUpdate, createLinkCode, sendToUser, sendToUsers,
-           sendPhotosToUsers, sendVideoToUsers, sendNotificationEvent, isBlocked, isStarted: () => started };
 
   // Уведомление по условию: текст (событие — со звуком, сброс — беззвучно), затем кадры камер
   async function sendNotificationEvent(users, event, photos = []) {
@@ -689,6 +685,7 @@ function createTelegramService({
     sendToUser,
     sendToUsers,
     sendPhotosToUsers,
+    sendVideoToUsers,
     sendNotificationEvent,
     isBlocked,
     isStarted: () => started,
