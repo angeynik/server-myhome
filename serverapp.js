@@ -18,6 +18,7 @@ const nc = require('./services/notifyConfig.js');
 const notifyService = require('./services/notifyService.js');
 const telegramService = require('./services/telegramService.js');
 const videoHub = require('./services/videoHub.js');
+const motionClipService = require('./services/motionClipService.js');
 const notificationService = require('./services/notificationService.js');
 const scenarioService = require('./services/scenarioService.js');
 const { createCommandGateway } = require('./services/commandGateway.js');
@@ -66,6 +67,7 @@ for (const message of require('./services/serviceConfig.js').ERRORS) {
 const app = express();
 const server = http.createServer(app);
 app.use(cors());
+app.use('/camera-events', motionClipService.router()); 
 app.use(express.json());
 
 
@@ -124,6 +126,8 @@ const handleShutdown = async () => {
     notificationService.get().stop();
     safeWrite('✅ Служба уведомлений остановлена');
     await videoHub.stop();
+    await motionClipService.stop();
+
     safeWrite('✅ Видео остановлено');
     if (MODBUS_ENABLED) {
       modbusBridge.stop();
@@ -285,6 +289,7 @@ if (VIDEO_ENABLED) {
   videoHub.init();
   videoHub.start();
   videoHub.watch();
+  motionClipService.init();
 } else {
   logger.logInfoMessage('[Serverapp] - Видео отключено (VIDEO_ENABLED=false)');
 }

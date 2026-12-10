@@ -102,6 +102,7 @@ VIDEO_WATCHDOG_SEC=60              # перезапуск ffmpeg, если не�
 FFMPEG_PATH=ffmpeg
 FFMPEG_EXTRA_ARGS=                 # входные опции ffmpeg (до -i)
 
+
 # MTS Cloud S3 (без этих параметров выгрузка отключена)
 MTS_S3_ENDPOINT=
 MTS_S3_REGION=ru-central-1
@@ -110,6 +111,23 @@ MTS_S3_ACCESS_KEY_ID=
 MTS_S3_SECRET_ACCESS_KEY=
 MTS_S3_PREFIX=video-archive
 MTS_S3_FORCE_PATH_STYLE=true
+
+# ── Видеоклипы по событию камеры → Telegram (services/motionClipService.js) ──
+# Работает при VIDEO_ENABLED=true и TELEGRAM_ENABLED=true. Камера (HiWatch DS-I200(E):
+# Сеть → Дополнительно → Прослушивание HTTP) шлёт POST на
+#   http://<сервер>:<SERVER_PORT>/camera-events/<CAMERA_EVENT_TOKEN>/<id камеры из cameras.json>
+# Сервер записывает клип из RTSP камеры, отправляет подписчикам в Telegram и удаляет файл.
+CAMERA_EVENT_TOKEN=                # секрет в URL камеры (openssl rand -hex 16); пусто — приём событий выключен
+CAMERA_EVENT_TYPES=vmd,fielddetection,linedetection   # eventType события камеры через запятую (регистр не важен) или *
+# Саботаж (закрыт объектив, сбит угол, расфокус): видео не пишется, подписчикам уходит текст со звуком.
+# Включается на камере: Событие → События и обнаружение → «Детектор тампера» (+ «Уведомить центр наблюдения»).
+CAMERA_TAMPER_TYPES=shelteralarm,tamperdetection      # eventType саботажа; пусто — оповещения выключены
+CAMERA_TAMPER_COOLDOWN_SEC=300     # пауза между оповещениями о саботаже одной камеры
+CLIP_SECONDS=10                    # длина клипа, 3–60
+CLIP_COOLDOWN_SEC=60               # пауза между клипами одной камеры
+CLIP_MAX_PARALLEL=2                # сколько клипов пишется одновременно (1–8)
+CLIP_TRANSCODE=false               # true — перекодировать в H.264 (нужно, если камера отдаёт H.265; грузит CPU)
+CLIP_TMP_DIR=./tmp/motion-clips    # временные файлы; не совпадает с VIDEO_TMP_DIR (его забирает выгрузка в S3)
 
 # ── Оповещения (type: message) ─────────────────────────────────────────
 NOTIFY_DEDUP_TTL_MS=30000          # подавление одинаковых сообщений

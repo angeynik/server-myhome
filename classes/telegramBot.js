@@ -108,6 +108,21 @@ class TelegramBot {
     return this.call('sendPhoto', form);
   }
 
+    // Видео из памяти (Buffer MP4). Воспроизведение в чате требует H.264.
+  sendVideo(chatId, video, { caption = '', filename = 'clip.mp4', ...extra } = {}) {
+    console.log('[telegramBot] - sendVideo', { 'Отправка видео в Telegram', chatId, filename});
+    const form = new FormData();
+    form.append('chat_id', String(chatId));
+    if (caption) {
+      form.append('caption', String(caption).slice(0, 1024));
+      form.append('parse_mode', 'HTML');
+    }
+    form.append('supports_streaming', 'true');
+    for (const [k, v] of Object.entries(extra)) form.append(k, String(v));
+    form.append('video', new Blob([video], { type: 'video/mp4' }), filename);
+    return this.call('sendVideo', form, { timeoutMs: 120000 });
+  }
+
   // Ответ на нажатие кнопки (убирает «часики» у кнопки; text — всплывающая подсказка)
   answerCallbackQuery(callbackQueryId, text = '') {
     return this.call('answerCallbackQuery', { callback_query_id: callbackQueryId, ...(text ? { text: String(text).slice(0, 200) } : {}) });
