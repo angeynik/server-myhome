@@ -37,6 +37,7 @@ function createNotificationService({
   uuid = () => crypto.randomUUID(),
 }) {
   let timer = null;
+  let sweepTimer = null;
   let running = false;
   const chains = new Map(); // dID -> Promise: проверки и правки одного dID по очереди
 
@@ -228,17 +229,31 @@ function createNotificationService({
       running = false;
     }
   }
-
+  async function sweepMedia() {
+    const keep = new Set();
+    for (const dID of await store.listDIDs()) {
+      const st = (await store.readStatus(dID)) || {};
+      for (const e of Object.values(st)) if (e.status === 'ON' && e.eventId) keep.add(e.eventId);
+    }
+    const n = await store.purgeOrphanMedia(keep);
+    if (n) logger.logInfoMessage(`[notificationService] - удалено осиротевших кадров: ${n}`);
+  }
   function start() {
     if (timer) return;
     timer = setInterval(() => { checkAll(); }, config.NOTIFICATION_CHECK_INTERVAL_MS);
     timer.unref?.();
     checkAll();
+    const sweepMs = Math.max(1, parseInt(process.env.NOTIFICATION_MEDIA_SWEEP_MIN, 10) || 60) * 60000;
+    sweepTimer = setInterval(() => { sweepMedia().catch((e) => logger.logErrorMessage(`[notificationService] - sweep: ${e.message}`)); }, sweepMs);
+    sweepTimer.unref?.();
+    sweepMedia().catch(() => {});
     logger.logInfoMessage(`[notificationService] - запущена, проверка раз в ${config.NOTIFICATION_CHECK_INTERVAL_MS} мс`);
   }
 
   function stop() {
     clearInterval(timer);
+    clearInterval(sweepTimer); 
+    sweepTimer = null;
     timer = null;
   }
 
@@ -274,7 +289,7 @@ function createNotificationService({
 }
 
 let instance = null;
-
+ 
 // Служба по умолчанию: настоящие зависимости сервера (создаётся при первом обращении)
 function get() {
   if (!instance) {
@@ -292,5 +307,6 @@ function get() {
   }
   return instance;
 }
+
 
 module.exports = { createNotificationService, get };

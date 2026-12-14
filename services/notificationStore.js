@@ -167,7 +167,34 @@ function createNotificationStore({ config = nc, now = Date.now } = {}) {
   async function removeMedia(dID, eventId, cameraIds = []) {
     await Promise.all(cameraIds.map((cam) => fs.rm(mediaPath(dID, eventId, cam), { force: true })));
   }
-
+  // Удаляет кадры событий, которых нет среди активных (keepEventIds) и которые старше minAgeMs
+  async function purgeOrphanMedia(keepEventIds, minAgeMs = 3600000) {
+    let dirs;
+    try {
+      dirs = await fs.readdir(config.NOTIFICATION_MEDIA_DIR);
+    } catch (e) {
+      if (e.code === 'ENOENT') return 0;
+      throw e;
+    }
+    let removed = 0;
+    for (const dID of dirs) {
+      const dir = path.join(config.NOTIFICATION_MEDIA_DIR, dID);
+      let files;
+      try { files = await fs.readdir(dir); } catch { continue; }
+      for (const name of files) {
+        const m = /^([A-Za-z0-9-]{1,64})_[A-Za-z0-9_-]{1,64}\.jpg$/.exec(name);
+        if (!m || keepEventIds.has(m[1])) continue;
+        const file = path.join(dir, name);
+        try {
+          const st = await fs.stat(file);
+          if (now() - st.mtimeMs < minAgeMs) continue;
+          await fs.rm(file, { force: true });
+          removed++;
+        } catch { /* файл исчез */ }
+      }
+    }
+    return removed;
+  }
   // dID, у которых есть файл уведомлений или статусов (обход службы)
   async function listDIDs() {
     const dir = path.dirname(resolveConfigPath('x', 'notification'));
@@ -186,7 +213,7 @@ function createNotificationStore({ config = nc, now = Date.now } = {}) {
     return [...ids];
   }
 
-  return { list, save, remove, readStatus, writeStatus, saveMedia, readMedia, removeMedia, listDIDs };
+return { list, save, remove, readStatus, writeStatus, saveMedia, readMedia, removeMedia, purgeOrphanMedia, listDIDs };
 }
 
 module.exports = { createNotificationStore, validateItem, makeId, SECTIONS, CHANNELS };

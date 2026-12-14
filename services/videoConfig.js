@@ -47,6 +47,7 @@ function loadVideoConfig(env = process.env) {
     fragmentedMp4: bool(env.VIDEO_FRAGMENTED_MP4, true),
     tmpDir: env.VIDEO_TMP_DIR || './tmp/video',
     tmpMaxMb: int(env.VIDEO_TMP_MAX_MB, 2048, 0),
+    retentionDays: int(env.VIDEO_RETENTION_DAYS, 0, 0),
 
     uploadIntervalSec: int(env.VIDEO_UPLOAD_INTERVAL_SEC, 300, 10),
     uploadMinAgeSec: int(env.VIDEO_UPLOAD_MIN_AGE_SEC, 30, 5),

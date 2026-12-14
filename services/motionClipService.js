@@ -4,7 +4,11 @@
 // 1) Камера (HiWatch DS-I200(E): Событие → Настройка сигнала тревоги → Сервер сигналов тревоги)
 //    шлёт POST /camera-events/<токен>/<id камеры>.
 // 2) Движение (CAMERA_EVENT_TYPES): сервис записывает CLIP_SECONDS секунд из RTSP камеры отдельным
-//    ffmpeg во временный файл, отправляет его подписчикам и удаляет файл — клипы на сервере не хранятся.
+//    ffmpeg во временный файл и отправляет его подписчикам. Если задан CLIP_KEEP_DIR, клип остаётся на
+//    диске (<CLIP_KEEP_DIR>/<камера>/<дата>/<ЧЧ-ММ-СС-мс>.mp4) и удаляется по сроку CLIP_KEEP_DAYS / размеру
+//    CLIP_KEEP_MAX_MB; без CLIP_KEEP_DIR файл удаляется сразу после отправки.
+//    То же событие может прислать и NodeRED: POST на тот же URL с телом {"eventType":"nodered","eventState":"active"}
+//    (тип нужно добавить в CAMERA_EVENT_TYPES).
 // 3) Саботаж (CAMERA_TAMPER_TYPES: закрыт объектив, сбит угол, расфокус): видео не пишется,
 //    подписчикам уходит текстовое оповещение со звуком, не чаще раза в CAMERA_TAMPER_COOLDOWN_SEC.
 // Подписчики камеры: чат привязан, оповещения не выключены (/mute), учётная запись не отключена,
@@ -23,6 +27,10 @@
 //   CLIP_MAX_PARALLEL           — сколько клипов пишется одновременно (по умолчанию 2)
 //   CLIP_TRANSCODE              — true: перекодировать в H.264 (нужно, если камера отдаёт H.265; грузит CPU)
 //   CLIP_TMP_DIR                — каталог временных файлов (по умолчанию ./tmp/motion-clips; не tmpDir видеоархива!)
+//   CLIP_KEEP_DIR               — где хранить клипы (не совпадает с CLIP_TMP_DIR); пусто — не хранить
+//   CLIP_KEEP_DAYS              — срок хранения клипов, дней (по умолчанию 7, 0 — без ограничения по сроку)
+//   CLIP_KEEP_MAX_MB            — общий лимит хранилища клипов, МБ (0 — без лимита); при превышении удаляются самые старые
+//   CLIP_KEEP_SWEEP_MIN         — как часто чистить хранилище, минут (по умолчанию 60)
 'use strict';
 
 const { spawn: nodeSpawn } = require('child_process');
@@ -61,6 +69,10 @@ function loadClipConfig(env = process.env) {
     maxParallel: int(env.CLIP_MAX_PARALLEL, 2, 1, 8),
     transcode: bool(env.CLIP_TRANSCODE, false),
     tmpDir: env.CLIP_TMP_DIR || './tmp/motion-clips',
+    keepDir: String(env.CLIP_KEEP_DIR || '').trim(),
+    keepDays: int(env.CLIP_KEEP_DAYS, 7, 0),
+    keepMaxMb: int(env.CLIP_KEEP_MAX_MB, 0, 0),
+    keepSweepMin: int(env.CLIP_KEEP_SWEEP_MIN, 60, 1),
     maxMb: TELEGRAM_LIMIT_MB,
   };
 }
@@ -113,7 +125,9 @@ function createMotionClipService({
   const busy = new Set();        // cameraId, у которых запись или отправка клипа ещё идёт
   const running = new Set();     // активные процессы ffmpeg (для stop)
   const pending = new Set();     // активные задачи (для whenIdle)
+  let sweepTimer = null;
   const stats = {
+    clipsKept: 0, clipsExpired: 0,
     events: 0, ignored: 0, started: 0, clipsSent: 0, clipsFailed: 0,
     tamperAlerts: 0, tamperSent: 0, lastEventAt: null,
   };
@@ -135,8 +149,23 @@ function createMotionClipService({
       config = null;
       return false;
     }
+    if (config.keepDir) {
+      if (path.resolve(config.keepDir) === path.resolve(config.tmpDir)) {
+        logger.logErrorMessage(`${TAG} - init: CLIP_KEEP_DIR совпадает с CLIP_TMP_DIR — хранение клипов выключено`);
+        config.keepDir = '';
+      } else {
+        try {
+          fs.mkdirSync(config.keepDir, { recursive: true });
+          startSweep();
+        } catch (e) {
+          logger.logErrorMessage(`${TAG} - init: каталог ${config.keepDir}: ${e.message} — хранение клипов выключено`);
+          config.keepDir = '';
+        }
+      }
+    }
     logger.logInfoMessage(
-      `${TAG} - init: клип ${config.seconds} с, пауза ${config.cooldownSec} с, события [${config.eventTypes.join(', ')}], ` +
+      `${TAG} - init: хранение ${config.keepDir ? `${config.keepDir}, ${config.keepDays || '∞'} дн., лимит ${config.keepMaxMb || '∞'} МБ` : 'выключено'}; ` +
+      `клип ${config.seconds} с, пауза ${config.cooldownSec} с, события [${config.eventTypes.join(', ')}], ` +
       `${config.transcode ? 'перекодирование H.264' : 'без перекодирования'}; ` +
       `саботаж ${config.tamperTypes.length ? `[${config.tamperTypes.join(', ')}], пауза ${config.tamperCooldownSec} с` : 'не отслеживается'}`
     );
@@ -230,10 +259,99 @@ function createMotionClipService({
     return telegram.sendVideoToUsers(users, video, { caption, filename: `${camera.id}.mp4` });
   }
 
+  // ── Хранилище клипов ────────────────────────────────────────────────
+  // <keepDir>/<камера>/<ГГГГ-ММ-ДД по Москве>/<ЧЧ-ММ-СС-мс>.mp4
+  async function keepClip(camera, file, eventTime) {
+    const stamp = new Date(eventTime + 3 * 3600 * 1000).toISOString(); // МСК, как во всей системе
+    const dir = path.join(config.keepDir, camera.id, stamp.slice(0, 10));
+    await fsp.mkdir(dir, { recursive: true });
+    const dest = path.join(dir, `${stamp.slice(11, 19).replace(/:/g, '-')}-${stamp.slice(20, 23)}.mp4`); // ЧЧ-ММ-СС-мс
+    try {
+      await fsp.rename(file, dest);
+    } catch (e) {
+      if (e.code !== 'EXDEV') throw e; // tmp и хранилище на разных дисках
+      await fsp.copyFile(file, dest);
+    }
+    stats.clipsKept++;
+    return dest;
+  }
+
+  async function listKept() {
+    const items = [];
+    let cams;
+    try { cams = await fsp.readdir(config.keepDir); } catch { return items; }
+    for (const cam of cams) {
+      const camDir = path.join(config.keepDir, cam);
+      let days;
+      try { days = await fsp.readdir(camDir); } catch { continue; }
+      for (const day of days) {
+        const dayDir = path.join(camDir, day);
+        let files;
+        try { files = await fsp.readdir(dayDir); } catch { continue; }
+        for (const name of files) {
+          if (!name.endsWith('.mp4')) continue;
+          const file = path.join(dayDir, name);
+          try {
+            const st = await fsp.stat(file);
+            items.push({ file, dayDir, size: st.size, mtimeMs: st.mtimeMs });
+          } catch { /* файл исчез */ }
+        }
+      }
+    }
+    return items;
+  }
+
+  // Удаляет клипы старше CLIP_KEEP_DAYS, затем самые старые сверх CLIP_KEEP_MAX_MB; пустые папки дней убирает
+  async function sweepKept() {
+    if (!config?.keepDir) return 0;
+    const items = await listKept();
+    let removed = 0;
+    const drop = async (it) => {
+      try {
+        await fsp.unlink(it.file);
+        removed++;
+        stats.clipsExpired++;
+      } catch (e) {
+        logger.logErrorMessage(`${TAG} - удаление ${it.file}: ${e.message}`);
+      }
+    };
+    const cutoff = config.keepDays ? now() - config.keepDays * 86400000 : 0;
+    const alive = [];
+    for (const it of items) {
+      if (cutoff && it.mtimeMs < cutoff) await drop(it);
+      else alive.push(it);
+    }
+    if (config.keepMaxMb) {
+      const limit = config.keepMaxMb * 1048576;
+      let total = alive.reduce((sum, i) => sum + i.size, 0);
+      alive.sort((a, b) => a.mtimeMs - b.mtimeMs);
+      for (const it of alive) {
+        if (total <= limit) break;
+        await drop(it);
+        total -= it.size;
+      }
+    }
+    for (const dayDir of new Set(items.map((i) => i.dayDir))) {
+      await fsp.rmdir(dayDir).catch(() => {}); // не пустая — останется
+    }
+    if (removed) logger.logInfoMessage(`${TAG} - хранилище клипов: удалено ${removed}`);
+    return removed;
+  }
+
+  function startSweep() {
+    if (sweepTimer) return;
+    const run = () => sweepKept().catch((e) => logger.logErrorMessage(`${TAG} - sweep: ${e.message}`));
+    sweepTimer = setInterval(run, config.keepSweepMin * 60000);
+    sweepTimer.unref?.();
+    run();
+  }
+
   async function processClip(camera, eventTime) {
     const file = path.join(config.tmpDir, `${camera.id}-${eventTime}-${crypto.randomBytes(3).toString('hex')}.mp4`);
+    let recorded = false;
     try {
       await record(camera, file);
+      recorded = true; // клип записан: сохраняется независимо от результата отправки в Telegram
       const sent = await send(camera, file, eventTime);
       stats.clipsSent += sent;
       logger.logInfoMessage(`${TAG} - ${camera.id}: клип отправлен, чатов ${sent}`);
@@ -241,7 +359,12 @@ function createMotionClipService({
       stats.clipsFailed++;
       logger.logErrorMessage(`${TAG} - ${camera.id}: ${e.message}`);
     } finally {
-      await fsp.unlink(file).catch(() => {}); // клип не хранится ни при каких исходах
+      if (recorded && config.keepDir) {
+        await keepClip(camera, file, eventTime)
+          .then((dest) => logger.logDevMessage(`${TAG} - ${camera.id}: клип сохранён ${dest}`))
+          .catch((e) => logger.logErrorMessage(`${TAG} - ${camera.id}: сохранение клипа: ${e.message}`));
+      }
+      await fsp.unlink(file).catch(() => {}); // временный файл не остаётся ни при каких исходах
     }
   }
 
@@ -330,6 +453,8 @@ function createMotionClipService({
   const whenIdle = () => Promise.all([...pending]);
 
   async function stop() {
+    clearInterval(sweepTimer);
+    sweepTimer = null;
     for (const child of running) {
       try { child.kill('SIGTERM'); } catch { /* уже завершён */ }
     }
@@ -338,7 +463,7 @@ function createMotionClipService({
 
   const getStats = () => ({ enabled: Boolean(config?.token), active: [...busy], ...stats });
 
-  return { init, stop, checkToken, handleEvent, whenIdle, getStats, buildArgs };
+  return { init, stop, checkToken, handleEvent, whenIdle, getStats, buildArgs, sweepKept };
 }
 
 // Тело события читаем сами: камера может прислать multipart с большими картинками,

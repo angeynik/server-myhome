@@ -24,7 +24,7 @@ DEVICE_NAME='BMax'
 MANAGE_DOOR=false                  # true — управление замком через GPIO (gpioConf.json)
 
 
-JWT_SECRET=''  # ≥32 символов для production
+JWT_SECRET=''  # openssl rand -hex 32  (32 символов для production)
 JWT_EXPIRES=1d
 JWT_ISSUER=myhome
 
@@ -92,8 +92,12 @@ VIDEO_DECODE_KEYFRAMES_ONLY=false  # true — декодировать толь�
 # Сегменты MP4
 VIDEO_SEGMENT_DURATION_SEC=600
 VIDEO_FRAGMENTED_MP4=true          # читаемые файлы после обрыва питания
-VIDEO_TMP_DIR=./tmp/video
+VIDEO_TMP_DIR=/video/archive
 VIDEO_TMP_MAX_MB=2048              # лимит локального архива, 0 — без лимита
+VIDEO_RETENTION_DAYS=7          # удалять сегменты старше N дней, 0 — не удалять
+
+NOTIFICATION_MEDIA_DIR=/video/notifications
+NOTIFICATION_MEDIA_SWEEP_MIN=60 #  как часто искать осиротевшие кадры
 
 # Выгрузка и контроль
 VIDEO_UPLOAD_INTERVAL_SEC=300
@@ -127,7 +131,7 @@ CLIP_SECONDS=10                    # длина клипа, 3–60
 CLIP_COOLDOWN_SEC=60               # пауза между клипами одной камеры
 CLIP_MAX_PARALLEL=2                # сколько клипов пишется одновременно (1–8)
 CLIP_TRANSCODE=false               # true — перекодировать в H.264 (нужно, если камера отдаёт H.265; грузит CPU)
-CLIP_TMP_DIR=./tmp/motion-clips    # временные файлы; не совпадает с VIDEO_TMP_DIR (его забирает выгрузка в S3)
+CLIP_TMP_DIR=/video/motion-clips   # временные файлы; не совпадает с VIDEO_TMP_DIR (его забирает выгрузка в S3)
 
 # ── Оповещения (type: message) ─────────────────────────────────────────
 NOTIFY_DEDUP_TTL_MS=30000          # подавление одинаковых сообщений

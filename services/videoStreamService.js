@@ -105,6 +105,7 @@ function createVideoStreamService({
     filesUploaded: 0,
     filesFailed: 0,
     filesEvicted: 0,
+    filesExpired: 0,
     bytesUploaded: 0,
     ffmpegRestarts: 0,
     watchdogKills: 0,
@@ -525,6 +526,7 @@ function createVideoStreamService({
       const items = await listSegments();
       const activeName = running && items.length ? items[items.length - 1].file : null;
       const minAgeMs = config.uploadMinAgeSec * 1000;
+      const retentionMs = (config.retentionDays || 0) * 24 * 3600 * 1000;
 
       for (const item of items) {
         if (item.file === activeName) {
@@ -533,6 +535,16 @@ function createVideoStreamService({
         }
         if (item.size === 0) {
           await fsp.unlink(item.filePath).catch(() => {});
+          continue;
+        }
+        if (retentionMs && now() - item.mtimeMs > retentionMs) {
+          try {
+            await fsp.unlink(item.filePath);
+            stats.filesExpired++;
+            logger.logInfoMessage(`${tag()} - срок хранения: удалён ${item.file}`);
+          } catch (e) {
+            logger.logErrorMessage(`${tag()} - удаление ${item.file}: ${e.message}`);
+          }
           continue;
         }
         if (!s3 || now() - item.mtimeMs < minAgeMs) {
